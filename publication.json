@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:06.947576+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:46:52.569044+00:00",
+    "coverArtUpdatedAt": "2026-12-01T21:30:49.270059+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:46:52.558265+00:00",
+      "deployedAt": "2026-12-01T21:30:49.256549+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Remove matching pairs of uncovered tiles to clear layered mahjong layouts in a moonlit garden.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:46:52.754Z",
-  "sourceCommit": "acc382f5c2a8068b4a6323a8e0cc62f1557ec558",
-  "bytesReceived": 1652756,
-  "archiveSha256": "569d01303f0f71e8c1ab0901a79710159a1b69bc8f6c4aaf55b18124fd748408",
+  "publishedAt": "2026-12-01T21:30:49.424Z",
+  "sourceCommit": "8a8493f153f428d98f6f7a1bd2b3df5edb45cbe7",
+  "bytesReceived": 1652694,
+  "archiveSha256": "b00d9481766f1fa632ba1107a3fc9c2a254c674c7c70b954d502d3dd4c36d9de",
   "indexSha256": "35d37459f568d39d2a00ecfb8f03de652f7fa93d979ec866b1319f931a2cc144",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 1652756,
+    "bytesReceived": 1652694,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
