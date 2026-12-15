@@ -3,21 +3,22 @@
 // (js/rules.js: seeded streams, layouts, the always-solvable deal, free tiles,
 // legal pairs, commands, scoring, terminal states, replay), the versioned
 // content (js/content.js: five themes, four lessons, forty Journey stages,
-// four challenges, six achievements, the Daily's ruleset) and the player's
+// six challenges, six achievements, the Daily's ruleset) and the player's
 // data (js/progress.js: progress and its merge, the game's options, the
 // browser build's cloud save, the device store).
 import * as RulesJs from "../js/rules.js";
 import * as ContentJs from "../js/content.js";
 import * as ProgressJs from "../js/progress.js";
 
-export interface Tile { id: number; face: string; x: number; y: number; z: number; removed: boolean }
+export interface Tile { id: number; face: string; x: number; y: number; z: number; removed: boolean; wild?: boolean }
 export interface Config {
   mode: string; tier: string; seed: number; allowUndo?: boolean; allowShuffle?: boolean; allowHints?: boolean;
   moveLimit?: number | null; timeLimitMs?: number | null; parMs: number; contentVersion?: number; dateIso?: string;
+  wildTile?: boolean; unscored?: boolean; layout?: string; memory?: boolean;
 }
 export interface ScoreParts { pairs: number; streak: number; time: number; completion: number; penalties: number }
 export interface State {
-  version: number; config: Config & { moveLimit: number | null; timeLimitMs: number | null }; tiles: Tile[]; selected: number | null;
+  version: number; config: Config & { moveLimit: number | null; timeLimitMs: number | null }; tiles: Tile[]; selected: number | null; shown: number[]; misses: number;
   tick: number; elapsedMs: number; taps: number; invalid: number; hints: number; undos: number; shuffles: number;
   pairsRemoved: number; streak: number; bestStreak: number; score: ScoreParts; history: unknown[];
   status: "active" | "paused" | "won" | "lost"; reason: string | null;
@@ -32,6 +33,7 @@ export interface Theme {
 export interface Lesson { id: string; title: string; tier: string; seed: number; text: string; goal: string }
 export interface Stage { id: string; index: number; name: string; mastery: boolean; theme: string; config: Config }
 export interface Challenge { id: string; name: string; theme: string; description: string; config: Config }
+export interface LayoutDef { id: string; name: string; tier: string; layers: string[][] }
 export interface Achievement { key: string; name: string; description: string }
 
 interface RulesApi {
@@ -43,6 +45,9 @@ interface RulesApi {
   hashSeed(s: string): number;
   faceGlyph(face: string): string;
   faceName(face: string): string;
+  displayFace(tile: Pick<Tile, "face" | "wild">): string;
+  faceUp(state: State, tile: Tile): boolean;
+  visibleFace(state: State, tile: Tile): string;
   isFree(tile: Tile, tiles: Tile[]): boolean;
   freeTiles(state: State): Tile[];
   legalPairs(state: State): [number, number][];
@@ -58,6 +63,14 @@ interface ContentApi {
   THEMES: Theme[]; LESSONS: Lesson[]; JOURNEY_STAGES: Stage[]; CHALLENGES: Challenge[]; ACHIEVEMENTS: Achievement[];
   themeById(id: string): Theme;
   dailyConfig(dateIso: string, seed: number): Config;
+  SHELF: LayoutDef[]; PACKS: { id: string; name: string; layouts: LayoutDef[] }[];
+  activePack(dateIso: string): { pack: { id: string; name: string; layouts: LayoutDef[] }; until: string };
+  layoutDef(id: string): LayoutDef | null;
+  layoutConfig(id: string, opts?: { memory?: boolean; unscored?: boolean; seed?: number }): Config;
+  layoutPairs(id: string): number;
+  TROPHY_TIERS: { key: string; name: string; days: number }[];
+  weekTrophy(dailies: Record<string, unknown>, dateIso: string): { start: string; count: number; tier: { key: string; name: string; days: number } | null; next: { key: string; name: string; days: number } | null };
+  trophyShelf(dailies: Record<string, unknown>): { bronze: number; silver: number; gold: number; total: number };
 }
 
 export interface Progress {

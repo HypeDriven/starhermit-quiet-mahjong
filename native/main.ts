@@ -35,7 +35,7 @@ import { applyTokens, initStyles } from "./style.ts";
 
 export type Screen = "title" | "modes" | "setup" | "play" | "pause" | "results" | "help" | "scores" | "profile";
 export type Pending =
-  | { kind: "practice"; tier: string }
+  | { kind: "practice"; tier: string; unscored: boolean; layout: string | null; memory: boolean }
   | { kind: "journey" }
   | { kind: "journey-stage"; stage: Stage }
   | { kind: "challenge" }
@@ -45,7 +45,11 @@ export interface Toast { text: string; until: number }
 
 export const MODE_NAMES: Record<string, string> = { learn: N("Learn"), journey: N("Journey"), daily: N("Daily"), practice: N("Practice"), challenge: N("Challenge") };
 const FAMILY_NAMES: Record<string, string> = { moon: N("moon"), petal: N("petal"), wave: N("wave"), stone: N("stone"), wind: N("wind"), star: N("star"), lantern: N("lantern") };
-export const faceLabel = (face: string): string => { const [fam, r] = String(face).split("-"); return FAMILY_NAMES[fam!] ? `${T(FAMILY_NAMES[fam!]!)} ${r}` : R.faceName(face); };
+export const faceLabel = (face: string): string => {
+  if (face === "wild-1") return T("Wild tile");
+  const [fam, r] = face.split("-");
+  return FAMILY_NAMES[fam!] ? `${T(FAMILY_NAMES[fam!]!)} ${r}` : R.faceName(face);
+};
 const CAPTIONS: Record<string, string> = {
   select: N("select"), deselect: N("deselect"), remove: N("remove"), invalid: N("invalid"), hint: N("hint"),
   undo: N("undo"), shuffle: N("shuffle"), won: N("won"), lost: N("lost"), pause: N("pause"),
@@ -78,6 +82,7 @@ export const session = {
   contentRef: null as ContentRef | null,
   finished: false,
   newUnlocks: [] as string[],
+  trophy: null as string | null,
 };
 const now = (): number => frame().time;
 const reduced = (): boolean => preferences().reducedMotion;
@@ -135,6 +140,7 @@ export function startRound(config: Config, contentRef: ContentRef | null = null)
   session.sessionId = newId();
   session.finished = false;
   session.newUnlocks = [];
+  session.trophy = null;
   app.focusId = null;
   app.lb = null;
   tickSteps = 0;
@@ -168,6 +174,7 @@ function handleEvents(events: RulesEvent[]): void {
         announce(T("Removed pair {face}. {n} pairs gone, streak {streak}.", { face: faceLabel(e.face!), n: st.pairsRemoved, streak: e.streak! }));
         break;
       case "invalid": sfx("invalid"); haptic(30); break;
+      case "miss": sfx("invalid"); haptic(30); toast(T("No match. Remember where they are.")); announce(T("No match. Remember where they are."), true); break;
       case "hint": sfx("hint"); render.showHint(e.ids ?? []); break;
       case "undo": sfx("undo"); break;
       case "shuffle": sfx("shuffle"); break;
@@ -213,6 +220,7 @@ export function resumeSnapshot(): void {
   session.sessionId = newId();
   session.finished = false;
   session.newUnlocks = [];
+  session.trophy = null;
   app.focusId = null;
   app.lb = null;
   tickSteps = 0;
@@ -225,7 +233,7 @@ export function resumeSnapshot(): void {
 /** The authoritative clock: a 1000 ms tick every 60 fixed steps while the round is active and shown. */
 function tickStep(): void {
   const st = session.state;
-  if (!st || st.status !== "active" || app.screen !== "play") { tickSteps = 0; return; }
+  if (!st || st.status !== "active" || st.config.unscored || app.screen !== "play") { tickSteps = 0; return; }
   if (++tickSteps < 60) return;
   tickSteps = 0;
   command({ t: "tick", ms: 1000 });
@@ -244,8 +252,13 @@ function finish(): void {
     p.stats.pairsTotal += s.pairsRemoved;
     checkAchievements(s);
     if (session.contentRef?.stageId) p.journey[session.contentRef.stageId] = { score, ms: s.elapsedMs };
-    if (s.config.mode === "daily" && s.config.dateIso) p.dailies[s.config.dateIso] = { score };
-    addLocalEntry(s);
+    if (s.config.mode === "daily" && s.config.dateIso) {
+      const before = C.weekTrophy(p.dailies, s.config.dateIso).tier?.key ?? null;
+      p.dailies[s.config.dateIso] = { score };
+      const after = C.weekTrophy(p.dailies, s.config.dateIso).tier;
+      if (after && after.key !== before) session.trophy = T("Trophy earned: {name}", { name: T(after.name) });
+    }
+    if (!s.config.unscored) addLocalEntry(s);
   }
   p.stats.rounds++;
   platform.saveNow();
@@ -278,15 +291,12 @@ function unlock(key: string): boolean {
   const p = platform.progress();
   if (p.achievements[key]) return false; // idempotent
   p.achievements[key] = platform.nowMs();
-  const def = C.ACHIEVEMENTS.find((a) => a.key === key);
-  const msg = T("Achievement unlocked: {name}", { name: def ? T(def.name) : key });
-  toast(msg);
-  announce(msg);
   return true;
 }
 function checkAchievements(s: State): void {
   const p = platform.progress();
   session.newUnlocks = [];
+  session.trophy = null;
   const got = (key: string): void => { if (unlock(key)) session.newUnlocks.push(key); };
   got("first-clear");
   if (s.hints === 0 && s.shuffles === 0 && s.undos === 0) got("mechanic-mastery");
@@ -298,8 +308,21 @@ function checkAchievements(s: State): void {
 }
 function showResults(): void {
   const s = session.state!;
-  announce(`${s.status === "won" ? T("Board clear") : T("Round over")}. ${resultsSub(s)} ${T("Total score {n}.", { n: R.totalScore(s) })}`, true);
+  const score = s.config.unscored ? "" : ` ${T("Total score {n}.", { n: R.totalScore(s) })}`;
+  const achievements = resultsAchievements();
+  const summary = [`${s.status === "won" ? T("Board clear") : T("Round over")}.`, resultsSub(s) + score, achievements, session.trophy]
+    .filter(Boolean).join(" ");
+  announce(summary, true);
   show("results", "btn-retry");
+}
+export function resultsAchievements(): string {
+  if (!session.newUnlocks.length) return "";
+  const names = session.newUnlocks.map(key => {
+    const achievement = C.ACHIEVEMENTS.find(a => a.key === key);
+    return achievement ? T(achievement.name) : key;
+  });
+  if (names.length === 1) return T("Achievement unlocked: {name}", { name: names[0]! });
+  return T("Achievements: {list}", { list: names.join(" · ") });
 }
 export function resultsSub(s: State): string {
   const sub = ({
@@ -390,7 +413,10 @@ export function openMode(m: string): void {
   else if (m === "challenge") setupChallenge();
   else if (m === "scores") showScores("global");
 }
-export function setupPractice(tier = "medium"): void { app.pending = { kind: "practice", tier }; show("setup"); }
+export function setupPractice(tier = "medium", unscored = false, layout: string | null = null, memory = false): void {
+  app.pending = { kind: "practice", tier, unscored, layout, memory };
+  show("setup");
+}
 export function setupJourney(): void { app.pending = { kind: "journey" }; show("setup"); }
 export function setupJourneyStage(stage: Stage): void { app.pending = { kind: "journey-stage", stage }; show("setup", "btn-start"); }
 export function setupChallenge(): void { app.pending = { kind: "challenge" }; show("setup"); }
@@ -406,7 +432,9 @@ export function startPending(): void {
   if (!p) return;
   let cfg: Config | null = null, ref: ContentRef | null = null;
   if (p.kind === "practice") {
-    cfg = { mode: "practice", tier: p.tier, seed: (Math.random() * 0xffffffff) >>> 0, allowUndo: true, allowShuffle: true, allowHints: true, parMs: 8 * 60000 };
+    const seed = (Math.random() * 0xffffffff) >>> 0;
+    cfg = p.layout ? C.layoutConfig(p.layout, { memory: p.memory, unscored: p.unscored, seed })
+      : { mode: "practice", tier: p.tier, seed, allowUndo: !p.memory, allowShuffle: true, allowHints: !p.memory, parMs: 8 * 60000, unscored: p.unscored, ...(p.memory ? { memory: true } : {}) };
   } else if (p.kind === "journey" || p.kind === "journey-stage") {
     // the list screen's Start continues at the first uncleared stage
     const done = platform.progress().journey;
@@ -492,13 +520,13 @@ export function moveFocus(dx: number, dy: number): void {
     }
   }
   const t = session.state!.tiles.find((x) => x.id === app.focusId)!;
-  announce(tileLabel(t, true, session.state!.selected === t.id));
+  announce(tileLabel(t, true, session.state!.selected === t.id, R.faceUp(session.state!, t)));
 }
 /** The tile's accessible name (the board mirror's aria-label). */
-export function tileLabel(t: { face: string; z: number }, free: boolean, selected: boolean): string {
+export function tileLabel(t: { face: string; z: number; wild?: boolean }, free: boolean, selected: boolean, up = true): string {
   const key = free ? (selected ? N("{face}, layer {z}, free, selected") : N("{face}, layer {z}, free"))
     : (selected ? N("{face}, layer {z}, blocked, selected") : N("{face}, layer {z}, blocked"));
-  return T(key, { face: faceLabel(t.face), z: t.z + 1 });
+  return T(key, { face: up ? faceLabel(R.displayFace(t)) : T("Face-down tile"), z: t.z + 1 });
 }
 
 // ------------------------------------------------------------------ input
@@ -547,14 +575,14 @@ onPointerButton((e) => {
   pevents.push({ kind: e.pressed ? "down" : "up", x: e.x, y: e.y, id: -1, t: now() });
 });
 onPointerMove((x, y) => { if (now() - lastTouch >= 0.6) pevents.push({ kind: "move", x, y, id: -1, t: now() }); });
-let downAt: (PEvent & { moved: boolean }) | null = null;
-/** The stage's pointer handling, decided once the frame's UI is built: a short still press picks a tile; a drag past 12 px orbits. */
+let downAt: (PEvent & { moved: boolean; from: number | null; sliding: boolean; own: boolean }) | null = null;
+/** The stage's pointer handling, decided once the frame's UI is built: a short still press picks a tile; a drag past 12 px from a free tile slides it onto its match (taps both); a drag from anywhere else orbits. */
 function pointerInput(): void {
   const sc = ui.preferences().scale;
   const live = app.screen === "play" && session.state?.status === "active";
   for (const ev of pevents.splice(0)) {
     if (ev.kind === "down") {
-      downAt = live && !onHud(ev.x, ev.y) ? { ...ev, moved: false } : null;
+      downAt = live && !onHud(ev.x, ev.y) ? { ...ev, moved: false, from: slidable(render.pick(ev.x, ev.y)), sliding: false, own: false } : null;
       if (downAt) { ui.setFocus(null); app.keyFocus = false; }
       continue;
     }
@@ -563,14 +591,35 @@ function pointerInput(): void {
     if (ev.kind === "move") {
       const dx = (ev.x - d.x) / sc, dy = (ev.y - d.y) / sc;
       if (Math.hypot(dx, dy) > 12) d.moved = true;
-      if (d.moved) render.orbit(dx, dy);
+      if (d.moved && d.from != null) {
+        if (!d.sliding) {
+          d.sliding = true;
+          if (session.state!.selected == null) { d.own = true; tapTile(d.from); }
+        }
+      } else if (d.moved) render.orbit(dx, dy);
       continue;
     }
     downAt = null;
+    if (d.sliding) { endSlide(d, ev.kind === "up" ? render.pick(ev.x, ev.y) : null); continue; }
     if (ev.kind === "cancel" || d.moved || ev.t - d.t > 0.6 || !live) continue;
     const id = render.pick(ev.x, ev.y);
     if (id != null) tapTile(id);
   }
+}
+
+/** A free tile a drag may start from: nothing is selected, or the tile itself is. */
+function slidable(id: number | null): number | null {
+  const st = session.state;
+  if (id == null || !st || st.status !== "active") return null;
+  if (st.selected != null && st.selected !== id) return null;
+  return R.freeTiles(st).some((t) => t.id === id) ? id : null;
+}
+/** Dropped on a tile: tap it as the partner. Dropped anywhere else (or a miss): the slide's own selection is cleared. */
+function endSlide(d: { from: number | null; own: boolean }, target: number | null): void {
+  const st = session.state;
+  if (!st || st.status !== "active" || d.from == null) return;
+  if (target != null && target !== d.from) tapTile(target);
+  if (d.own && st.status === "active" && st.selected != null) tapTile(st.selected);
 }
 
 // ------------------------------------------------------------------ boot and lifecycle

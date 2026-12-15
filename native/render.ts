@@ -266,12 +266,18 @@ function faceTexture(face: string): Texture {
   // family colour band (colour reinforced by glyph shape + the tile's name)
   const famColors = PALETTES[palette] ?? PALETTES.standard!;
   const fam = face.split("-")[0]!;
-  g.fillStyle = famColors[fam] ?? "#557";
+  g.fillStyle = fam === "wild" ? "#6c358b" : famColors[fam] ?? "#557";
   g.fillRect(20, 282, FW - 40, 32);
   g.fillStyle = "#1a2030";
   g.font = __l10nCanvasFont("144px serif");
   g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(R.faceGlyph(face), FW / 2, 150);
+  if (face === "back-1") {
+    // a face-down memory tile: a quiet lattice of diamonds in the glaze
+    g.strokeStyle = edge; g.lineWidth = 5;
+    for (const r of [96, 64, 32]) {
+      g.beginPath(); g.moveTo(FW / 2, 150 - r); g.lineTo(FW / 2 + r * 0.75, 150); g.lineTo(FW / 2, 150 + r); g.lineTo(FW / 2 - r * 0.75, 150); g.closePath(); g.stroke();
+    }
+  } else g.fillText(R.faceGlyph(face), FW / 2, 150);
   // side band: ivory body over a coloured backing, like a two-layer tile
   const back = new Color(t.glow).lerp(new Color(t.table), 0.45);
   g.fillStyle = ceramic;
@@ -614,7 +620,7 @@ export function syncBoard(state: State): void {
       continue;
     }
     if (!entry) {
-      const mesh = new Mesh(tileGeo, sharedTileMaterial(tile.face));
+      const mesh = new Mesh(tileGeo, sharedTileMaterial(R.visibleFace(state, tile)));
       mesh.castShadow = true; mesh.receiveShadow = true;
       const ring = new Mesh(ringGeo, new MeshBasicMaterial({ color: theme.accent, transparent: true, opacity: 0.55, side: DoubleSide }));
       ring.rotation.x = -PI / 2;
@@ -624,7 +630,7 @@ export function syncBoard(state: State): void {
       tiles.set(tile.id, entry);
     }
     // the face can change after a shuffle
-    const base = sharedTileMaterial(tile.face) as MeshStandardMaterial;
+    const base = sharedTileMaterial(R.visibleFace(state, tile)) as MeshStandardMaterial;
     const p = worldPos(tile);
     const selected = state.selected === tile.id;
     const hinted = hintIds.includes(tile.id) && now < hintUntil;

@@ -24,6 +24,9 @@ function contentKeys() {
     ...C.CHALLENGES.flatMap((c) => [c.name, c.description]),
     ...C.ACHIEVEMENTS.flatMap((a) => [a.name, a.description]),
     ...C.THEMES.map((t) => t.name),
+    ...C.SHELF.map((l) => l.name),
+    ...C.PACKS.flatMap((p) => [p.name, ...p.layouts.map((l) => l.name)]),
+    ...C.TROPHY_TIERS.map((t) => t.name),
     ...Object.values(R.LAYOUT_TIERS).map((t) => t.name),
     ...R.scoreBreakdown(R.init({ mode: 'practice', tier: 'small', seed: 1 })).map((c) => c.label),
   ];

@@ -5,6 +5,7 @@ tools/
 server.js
 data/
 spec.md
+todo.md
 README.md
 LICENSE.md
 coverart.png

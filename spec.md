@@ -5,7 +5,7 @@
 **Genre:** Pair-removal puzzle
 **Players:** 1 player; asynchronous score comparison
 **Targets:** the StarHermit client (native) and browsers (the engine's web runtime), desktop and phones, landscape and portrait
-**Technology:** a StarHermit engine script game (engine 1.55.0, host API minor 55): TypeScript in `native/`, the rules and content as plain ES modules in `js/`, the 3D garden on `starhermit:scene`, every screen on `starhermit:ui`
+**Technology.** Quiet Mahjong runs on StarHermit 1.62.0, host API minor 62. The TypeScript client in `native/` uses `starhermit:scene` for the 3D garden and `starhermit:ui` for its screens. The rules and content are ES modules in `js/`.
 
 ## 1. Product vision
 
@@ -33,7 +33,16 @@ The rules engine must represent legal actions independently from rendering. It m
 
 The repeated loop is: **scan the layered layout, select a free tile, pair it, remove both, and reveal new choices**. Input is locked only during the shortest non-interruptible resolution phase. Cosmetic animation may continue after the logical state is ready, but skip/fast-forward must settle every object into the exact deterministic end state.
 
+### Layouts, memory and sliding
+
+- **Layout shelf.** Besides the five generated sizes (a size tier plus a seed), Practice offers authored layouts drawn in `js/layouts.js` as layers of ASCII rows (odd layers straddle the grid below). Eight sit on the shelf permanently. A round on one is a size tier's rules with `config.layout` naming the board; the deal is still seeded and always solvable (a pair that would leave fewer than two free tiles among the rest is passed over while dealing, so stacked leftovers cannot strand a deal).
+- **Rotating pack.** One of three packs (Blossom, Harvest, Frost; three boards each) is shown under the shelf for 28 UTC days, counted from the epoch, then the next replaces it. The shelf names the date it leaves, without a countdown. The permanent layouts never change.
+- **Memory boards.** With `config.memory`, tiles start face down (a quiet diamond lattice). Tapping a free tile peeks at it (it is the selection); tapping a second free tile turns it up too: matching faces leave as a pair, a miss costs the run (not points), counts in `misses`, and leaves both faces up until the next tap turns them back. Hints and undo are off in memory rounds. The accessibility names of face-down tiles do not give the face away. Memory is a Practice option (on any size or layout) and the Memory Garden challenge. `state.shown` and `state.misses` are saved and default for older saves.
+- **Sliding a pair.** A drag that starts on a free tile (when nothing else is selected, or that tile is the selection) and moves past 12 px selects it, and releasing on another tile taps that tile as its partner: the same two taps in the command log, so saves and replays are unchanged. Releasing anywhere else, or on a non-match, clears the drag's own selection. A drag from empty space or a blocked tile turns the camera as before.
+
 ### Scoring and victory
+
+Each pair earns 50 points plus 10 per layer; consecutive matches earn a rising combo: the nth match of an unbroken run adds 15 per step (capped at ten steps) plus a 10-point tier for every third step, so a long run grows faster than the flat streak did. A pause of more than eight seconds on the round's clock, an undo, a shuffle or a mismatch ends the run; the streak shown in the top bar is the run. Older saves without the pause clock keep playing.
 
 Track completion time, no-hint streaks, and reshuffles; every generated deal must be solvable. Results show a component breakdown rather than one unexplained total. Store integers for score and simulation units; format values only in presentation. Ties use, in order: primary objective completion, fewer invalid actions, lower authoritative elapsed time, then stable session identifier.
 
@@ -41,9 +50,9 @@ Track completion time, no-hint streaks, and reshuffles; every generated deal mus
 
 - **Learn:** interactive lessons introduce one rule at a time and require the player to perform the action.
 - **Journey:** authored progression with gradually combined mechanics and periodic mastery stages.
-- **Daily:** one shared seed and ruleset per UTC day, from the platform's clock (the device's when offline).
-- **Practice:** selectable difficulty, restart, undo where rules permit, and no effect on competitive rating.
-- **Challenge:** constrained goals such as move limits, speed targets, altered layouts, or restricted tools.
+- **Daily:** one shared seed and ruleset per UTC day, from the platform's clock (the device's when offline). Clearing dailies in one UTC week (Monday to Sunday) earns a trophy for the set: bronze at 3, silver at 5, gold at 7. The Daily setup shows the week's count and the next trophy, the profile shows the trophy shelf (each week counts once, at its best tier), and the results name a trophy earned by that clear. Trophies are derived from the saved daily results, so they merge across devices and never expire or reset a streak.
+- **Practice:** selectable difficulty (five generated sizes, the layout shelf and the rotating pack), an optional memory board, restart, undo where rules permit, and no effect on competitive rating.
+- **Challenge:** constrained goals such as move limits, speed targets, altered layouts, or restricted tools. Challenge cards include Wild Pair (one wild tile that matches any free tile; its partner's twin takes the wild tile's face) and Memory Garden (a small memory board with no hints, undo or shuffle).
 - **Score chase:** asynchronous global and friends comparisons using validated seeds and rulesets.
 
 ### Difficulty and content generation
@@ -66,7 +75,7 @@ Every transition has one owner and an explicit reason. Backgrounding pauses solo
 
 - **Title** — a centred panel over the 3D garden (a slow orbit around the stone table with eleven decorative tiles): the name, the tagline, **Play**, **Resume round** when an interrupted round is stored on this device, Daily challenge, Journey, Profile, Settings, Invite a friend (signed in), Sign in with StarHermit (signed out) and a status line (signed in as / offline, a round in progress).
 - **Choose a mode** — six cards: Learn (starts the first lesson), Journey, Daily, Practice, Challenge, Score chase; Back.
-- **Setup** — heading, description and the facts (rules, par duration, players, assists, ranked: platform board / local records / no), then per mode: Practice's five sizes (Lesson 6, Small 12, Medium 24, Large 36, Grand 54 pairs; Medium preselected), Journey's forty stage cards (cleared ones show their best score, the next uncleared one is highlighted; Start continues there), a stage's own setup with its theme, Challenge's four cards (Start runs the first), the Daily's date, seed and board size. Start and Back (to the modes).
+- **Setup** — heading, description and the facts (rules, par duration, players, assists, ranked: platform board / local records / no), then per mode: Practice's five sizes (Lesson 6, Small 12, Medium 24, Large 36, Grand 54 pairs; Medium preselected), a Memory option, the Layout shelf (eight authored boards: Pagoda, Lantern Row, Stepping Pond, Twin Moons, Long Bridge, Stone Ring, Moon Terrace, Crescent) and the rotating pack, Journey's forty stage cards (cleared ones show their best score, the next uncleared one is highlighted; Start continues there), a stage's own setup with its theme, Challenge's six cards (Start runs the first), the Daily's date, seed, board size, trophy progress and trophy shelf. Start and Back (to the modes).
 - **Play** — the 3D table fills the window. Top bar: the objective (the lesson's text in Learn; "Board clear!" / "Round over" at the end), pairs removed of the total with the streak, the elapsed time with the tap or time limit left, the score and the pause button. Actions: Hint, Shuffle, Undo and Camera (reset), each disabled when the rules do not allow it. A message line shows errors ("Those faces do not match."), achievements and the lesson's instruction; sound captions (when on) show under the top bar. Free tiles carry a soft outline and a ring under them; the selected tile lifts with a pulsing marker; a hint makes its pair glow for 2.2 s; a removal bursts sparks.
 - **Paused / Settings** — one sheet (opened by Pause, Escape or from the title as Settings): Resume (in a round); Audio: the note that volumes, graphics, language, larger text, high contrast, reduced motion and vibration are in the StarHermit Options, **Open Options**, Captions for audio cues; Graphics: Theme (Moonlit Garden, Plum Dawn, Jade Rain, Ember Evening, Winter Quiet; Journey stages and challenges use their own theme); Controls & accessibility: Left-handed controls (the action row reversed), Color palette (standard, deuteranopia-, protanopia-, tritanopia-safe family bands), the current key bindings and **Change controls**; Help: How to play, Replay tutorial; Leave round (in a round) or Back.
 - **Results** — Board clear / Round over, the reason, the score table (pairs removed, streak bonus, time bonus, completion, penalties, total), time · hints · shuffles · invalid taps · best streak, new achievements, the leaderboard line (signed in), Play again, Next (the next Journey stage or lesson) and Home.
@@ -85,14 +94,14 @@ Layouts follow the window's logical size: **wide** (≥ 1024 px) puts the action
 | Action | Keyboard (default) | Gamepad | Pointer / touch |
 |---|---|---|---|
 | Move focus among free tiles | Arrow keys | D-pad, left stick | — |
-| Select the focused tile | Enter, Space, Numpad Enter | A | tap / click a tile |
+| Select the focused tile | Enter, Space, Numpad Enter | A | tap / click a tile; drag a free tile onto its match |
 | Pause / resume | Escape | Start, B | pause button |
 | Hint | H | Y | Hint |
 | Shuffle | S | X | Shuffle |
 | Undo | U | Select / Back | Undo |
 | Reset camera | C | right stick press | Camera |
 
-Keys and pads are rebound in the runtime's Options (Change controls opens them). A short still press (under 0.6 s, under 12 px of movement) picks the tile under it; a drag orbits the camera around the board (not with reduced motion), and Camera resets it. Arrow keys move a focus ring (with the tile's name) between free tiles by the browser build's directional search; Enter taps the focused tile unless a button has focus. Menus are fully keyboard, pad and screen-reader navigable; on touch-first devices no control is pre-focused.
+Keys and pads are rebound in the runtime's Options (Change controls opens them). A short still press (under 0.6 s, under 12 px of movement) picks the tile under it; a drag from a free tile slides it onto its match; a drag from anywhere else orbits the camera around the board (not with reduced motion), and Camera resets it. Arrow keys move a focus ring (with the tile's name) between free tiles by the browser build's directional search; Enter taps the focused tile unless a button has focus. Menus are fully keyboard, pad and screen-reader navigable; on touch-first devices no control is pre-focused.
 
 ### Accessibility
 
@@ -108,7 +117,7 @@ Sound: the authored one-shots in `sfx/` per event (select, deselect, remove, inv
 
 ## 5. Technical architecture
 
-- `js/rules.js` — the deterministic rules (seeded streams, layouts, the always-solvable deal, free tiles, legal pairs, commands, scoring, terminal states, replay); `js/content.js` — themes, lessons, Journey, challenges, achievements, the Daily's ruleset. Both unchanged from the browser build and shared with `server.js` and the node tests.
+- `js/rules.js` — the deterministic rules (seeded streams, layouts, the always-solvable deal, free tiles, legal pairs, commands, scoring, terminal states, replay); `js/content.js` — themes, lessons, Journey, challenges, achievements, the Daily's ruleset, the shelf round builder and the daily trophies; `js/layouts.js` — the authored layouts and the rotating packs. Both unchanged from the browser build and shared with `server.js` and the node tests.
 - `js/progress.js` — the progress document, its two-device merge, the game's options, reading the browser build's cloud save, the device store.
 - `assets/strings.json` — the nine locales, on the engine's `strings` (account strings are its `starhermit.*`).
 - `native/main.ts` — the flow, the session (every mutation through `rules.apply`, the command log, snapshots), input, progression; `native/screens.ts` — the UI; `native/render.ts` — the garden; `native/platform.ts` — saves, options, leaderboards; `native/audio.ts`, `native/quality.ts`, `native/style.ts` (the UI styles from `tools/ui-style.css`, converted to `assets/ui-style.json` by `npm run css`).
@@ -117,7 +126,7 @@ Time runs on the runtime's fixed steps at 60 Hz: an active round's clock sends t
 
 ## 6. StarHermit integration
 
-- **Package:** `starhermit.txt` (`engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities platform, storage, clipboard, the control and gamepad defaults, `engine.limits.image_mib=192`); `npm run package` writes the web loader `index.html` and `starhermit-files.json`. Development files (tests, tools, server.js, data, docs) are left out by `.starhermitignore`.
+- **Package.** `starhermit.txt` pins `engine.version=1.62.0` and `engine.minor=62` and points to `native/main.ts`. It also defines the capabilities, controls, and runtime limits. `npm run package` writes the web loader `index.html` and `starhermit-files.json`. The `.starhermitignore` rules exclude development files.
 - **Saves:** progress is the game's save (`saves`, device and account); two devices' copies merge (better stage and daily results, larger counters, earliest achievement times, the union of friends). The browser build's cloud save (`game:<slug>`) is read once as a foreign save: its progress merges in, its game options are adopted, and it is replaced.
 - **Settings:** the game's options (captions, theme, palette, left-handed, tutorial flag) are engine settings kept with the account; the browser build's settings KV values are adopted once and all its keys removed.
 - **Device store:** the interrupted round and the local leaderboard keep the browser build's localStorage keys (`qm:save:v1`, `qm:board:v1`); browser guests' old localStorage progress does not migrate (the engine's storage is separate).
@@ -168,9 +177,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses WebGPU or the WebGL 2 fallback. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -182,4 +191,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+The engine's Auto mode adjusts resolution and graphics quality to the hardware. Custom mode exposes the individual graphics settings in Options.

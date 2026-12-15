@@ -74,5 +74,13 @@ for (const tier of Object.keys(R.LAYOUT_TIERS)) {
   }
 }
 
+// Authored layouts: the shelf and every rotating pack, plain and as memory boards.
+for (const l of C.SHELF.concat(C.PACKS.flatMap(p => p.layouts))) {
+  for (let seed = 1; seed <= 5; seed++) {
+    validate(`layout:${l.id}:${seed}`, C.layoutConfig(l.id, { seed }));
+    validate(`layout:${l.id}:memory:${seed}`, C.layoutConfig(l.id, { seed, memory: true }));
+  }
+}
+
 console.log(`\nValidated ${checked} content items, ${failures} failures`);
 process.exit(failures ? 1 : 0);

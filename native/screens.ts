@@ -38,7 +38,7 @@ import * as render from "./render.ts";
 import { token } from "./style.ts";
 import {
   app, copyInvite, displayName, fmtTime, hasSnapshot, hint, hudRects, inRound, leaderboardLine, leaveRound,
-  nextRecommendation, openMode, pauseRound, resetCamera, resultsSub, resumeRound, resumeSnapshot, retry, session, setGuestName,
+  nextRecommendation, openMode, pauseRound, resetCamera, resultsAchievements, resultsSub, resumeRound, resumeSnapshot, retry, session, setGuestName,
   setupChallengeOne, setupJourneyStage, setupPractice, show, showProfile, showScores, shuffle, signIn, startLesson, startPending,
   tileLabel, undo,
 } from "./main.ts";
@@ -269,15 +269,15 @@ function back(): void {
 }
 
 // ------------------------------------------------------------------ setup
-function facts(w: number, cfg: { mode: string; parMs: number; allowHints?: boolean; allowShuffle?: boolean; allowUndo?: boolean }, extra: [string, string][] = []): void {
+function facts(w: number, cfg: { mode: string; parMs: number; allowHints?: boolean; allowShuffle?: boolean; allowUndo?: boolean; unscored?: boolean }, extra: [string, string][] = []): void {
   const rows: [string, string][] = [
     [T("Rules"), T("Remove matching pairs of free tiles")],
-    [T("Duration"), T("about {n} min (par)", { n: Math.round(cfg.parMs / 60000) })],
     [T("Players"), "1"],
     [T("Assists"), [cfg.allowHints !== false ? T("hints") : null, cfg.allowShuffle !== false ? T("shuffles") : null, cfg.allowUndo ? T("undo") : null].filter(Boolean).join(", ") || T("none")],
     [T("Ranked"), (cfg.mode === "daily" || cfg.mode === "challenge" || cfg.mode === "journey") ? (platform.signedIn() ? T("platform board") : T("local records")) : T("no")],
     ...extra.map(([k, v]) => [T(k), v] as [string, string]),
   ];
+  if (!cfg.unscored) rows.splice(1, 0, [T("Duration"), T("about {n} min (par)", { n: Math.round(cfg.parMs / 60000) })]);
   const kw = Math.min(w * 0.4, Math.max(...rows.map(([k]) => tw(k, "fact-key"))) + 14);
   ui.column("facts", () => {
     rows.forEach(([k, v], i) => ui.row(`fact-${i}`, () => {
@@ -293,12 +293,28 @@ function setupScreen(w: number): void {
   if (p.kind === "practice") {
     heading("h2", T("Practice"), w);
     para(T("Relaxed play. Undo is allowed, restarts are free, and results never affect ratings."), w);
-    facts(w, { mode: "practice", parMs: 8 * 60000, allowHints: true, allowShuffle: true, allowUndo: true });
+    facts(w, { mode: "practice", parMs: 8 * 60000, allowHints: !p.memory, allowShuffle: true, allowUndo: !p.memory, unscored: p.unscored });
+    checkRow("practice-unscored", T("Hide clock and score"), p.unscored, w, () => { p.unscored = !p.unscored; });
+    checkRow("practice-memory", T("Memory: tiles start face down"), p.memory, w, () => { p.memory = !p.memory; });
+    if (p.memory) para(T("Tap a free tile to peek, then a second to match it. A miss turns both back. No hints or undo."), w, "muted");
     const tiers = Object.keys(R.LAYOUT_TIERS);
     cardGrid("tier-cards", w, 140, tiers.length, (i, cw) => {
       const tier = tiers[i]!;
-      card(`tier-${tier}`, T(R.LAYOUT_TIERS[tier]!.name), T("{n} pairs", { n: R.LAYOUT_TIERS[tier]!.pairs }), cw, () => setupPractice(tier), { selected: tier === p.tier });
+      card(`tier-${tier}`, T(R.LAYOUT_TIERS[tier]!.name), T("{n} pairs", { n: R.LAYOUT_TIERS[tier]!.pairs }), cw, () => setupPractice(tier, p.unscored, null, p.memory), { selected: !p.layout && tier === p.tier });
     });
+    const shelf = (id: string, layouts: { id: string; name: string; tier: string }[]): void => {
+      cardGrid(id, w, 140, layouts.length, (i, cw) => {
+        const l = layouts[i]!;
+        card(`layout-${l.id}`, T(l.name), T("{n} pairs", { n: C.layoutPairs(l.id) }), cw, () => setupPractice(l.tier, p.unscored, l.id, p.memory), { selected: p.layout === l.id });
+      });
+    };
+    heading("h3", T("Layout shelf"), w);
+    para(T("Hand-drawn boards beside the generated sizes."), w, "muted");
+    shelf("shelf-cards", C.SHELF);
+    const { pack } = C.activePack(platform.utcToday());
+    heading("h3", T(pack.name), w);
+    para(T("Extra boards on the shelf until {date}.", { date: C.activePack(platform.utcToday()).until }), w, "muted", "pack-until");
+    shelf("pack-cards", pack.layouts);
   } else if (p.kind === "journey") {
     heading("h2", T("Journey"), w);
     para(T("Forty authored stages. A new idea appears alone, combines with a known one, then a mastery stage tests both."), w);
@@ -332,11 +348,24 @@ function setupScreen(w: number): void {
       ? T("One shared seed for everyone (UTC day). Scores are kept as local records and also posted to the platform-wide board.")
       : T("One shared seed for everyone (UTC day). Scores are kept as local records on this device."), w);
     facts(w, p.config, [[N("Seed"), String(p.config.seed)], [N("Board"), T(R.LAYOUT_TIERS[p.config.tier]!.name)]]);
+    const wk = C.weekTrophy(platform.progress().dailies, p.date);
+    para(wk.next
+      ? T("{n} of {goal} dailies cleared this week for the {name}.", { n: wk.count, goal: wk.next.days, name: T(wk.next.name) })
+      : T("{n} dailies cleared this week. Every trophy is earned.", { n: wk.count }), w, "p", "daily-week");
+    para(trophyLine(), w, "muted", "daily-trophies");
   }
   ui.row("setup-actions", () => {
     button({ id: "btn-start", cls: "primary", text: T("Start"), act: startPending });
     button({ id: "btn-back", cls: "ghost", text: T("Back"), act: back });
   }, { spacing: 10, align: "center" });
+}
+
+/** The trophy shelf: a week's set of cleared dailies earns one trophy. */
+function trophyLine(): string {
+  const t = C.trophyShelf(platform.progress().dailies);
+  return t.total
+    ? T("Trophies: {gold} gold · {silver} silver · {bronze} bronze", { gold: t.gold, silver: t.silver, bronze: t.bronze })
+    : T("Clear 3 dailies in one week for a bronze trophy, 5 for silver, 7 for gold.");
 }
 
 // ------------------------------------------------------------------ pause / settings
@@ -375,16 +404,17 @@ function resultsScreen(w: number): void {
   if (!s) { backButton(w); return; }
   heading("h2", s.status === "won" ? T("Board clear") : T("Round over"), w);
   para(resultsSub(s), w, "muted", "results-sub");
-  const rows = R.scoreBreakdown(s);
-  ui.id("results-table").column(T("Score breakdown"), () => {
-    for (const c of rows) scoreRow(T(c.label), String(c.value), w, "row-line", "cell");
-    scoreRow(T("Total"), String(R.totalScore(s)), w, "row-total", "cell-total");
-  }, { width: w, spacing: 0 });
-  para(T("Time {time} · {hints} hints · {shuffles} shuffles · {invalid} invalid taps · best streak {streak}",
-    { time: fmtTime(s.elapsedMs), hints: s.hints, shuffles: s.shuffles, invalid: s.invalid, streak: s.bestStreak }), w, "muted", "results-progress");
-  if (session.newUnlocks.length) {
-    para(T("Achievements: {list}", { list: session.newUnlocks.map((k) => { const a = C.ACHIEVEMENTS.find((x) => x.key === k); return a ? T(a.name) : k; }).join(" · ") }), w, "p", "results-achievements");
+  if (!s.config.unscored) {
+    const rows = R.scoreBreakdown(s);
+    ui.id("results-table").column(T("Score breakdown"), () => {
+      for (const c of rows) scoreRow(T(c.label), String(c.value), w, "row-line", "cell");
+      scoreRow(T("Total"), String(R.totalScore(s)), w, "row-total", "cell-total");
+    }, { width: w, spacing: 0 });
+    para(T("Time {time} · {hints} hints · {shuffles} shuffles · {invalid} invalid taps · best streak {streak}",
+      { time: fmtTime(s.elapsedMs), hints: s.hints, shuffles: s.shuffles, invalid: s.invalid, streak: s.bestStreak }), w, "muted", "results-progress");
   }
+  para(resultsAchievements(), w, "p", "results-achievements");
+  if (session.trophy) para(session.trophy, w, "p", "results-trophy");
   const lb = leaderboardLine();
   if (lb) para(lb, w, "muted", "results-lb");
   const next = nextRecommendation();
@@ -408,6 +438,7 @@ function helpScreen(w: number): void {
     [T("Goal"), T("Remove matching pairs of free tiles until the table is empty.")],
     [T("Free tiles"), T("A tile is free when no tile covers it and its left or right side is open. Free tiles glow softly.")],
     [T("Select"), T("Tap or click a free tile, then tap a matching free tile. A second tap on the same tile deselects it.")],
+    [T("Slide"), T("Drag a free tile onto its matching free tile to remove both. A drag from empty space turns the camera.")],
     [T("Stuck"), T("Hint shows a legal pair; Shuffle re-deals the remaining tiles. Both cost score.")],
     [T("Controls"), keysLine()],
     [T("Score"), T("Pairs and streaks add points; hints, shuffles, undos and invalid taps subtract. Finishing under par adds a time bonus.")],
@@ -464,6 +495,7 @@ function profileScreen(w: number): void {
   };
   para(T(SYNC[sync]!), w, "muted", "profile-sync");
   para(T("{rounds} rounds · {wins} clears · best score {best} · {pairs} pairs total", { rounds: p.stats.rounds, wins: p.stats.wins, best: p.stats.bestScore, pairs: p.stats.pairsTotal }), w, "muted", "profile-stats");
+  para(trophyLine(), w, "muted", "profile-trophies");
   heading("h3", T("Achievements"), w);
   ui.id("profile-achievements").column(T("Achievements"), () => {
     for (const a of C.ACHIEVEMENTS) {
@@ -493,7 +525,11 @@ function playView(L: Layout, live: boolean): void {
   if (st.config.timeLimitMs != null) limit = T("{time} left", { time: fmtTime(Math.max(0, st.config.timeLimitMs - st.elapsedMs)) });
   const objective = st.status === "won" ? T("Board clear!") : st.status === "lost" ? T("Round over")
     : st.config.mode === "learn" ? (session.contentRef?.text ? T(session.contentRef.text) : T("Follow the lesson")) : T("Clear the board");
-  const progressText = T("{n} / {total} pairs · streak {streak}", { n: st.pairsRemoved, total, streak: st.streak });
+  const unscored = st.config.unscored;
+  const progressText = unscored ? T("{n} pairs", { n: total - st.pairsRemoved })
+    : T("{n} / {total} pairs · streak {streak}", { n: st.pairsRemoved, total, streak: st.streak });
+  const timer = (): void => { ui.style(__l10nStyle("timer"), __l10nStyle({ text: { numerals: "tabular" } } as ui.Style)).id("hud-timer").label(fmtTime(st.elapsedMs)); };
+  const score = (): void => { ui.style(__l10nStyle("score"), __l10nStyle({ text: { numerals: "tabular" } } as ui.Style)).id("hud-score").label(String(R.totalScore(st))); };
   const pad = L.wide ? 24 : 12;
   const pauseBtn = (): void => {
     const hit = ui.style(__l10nStyle("icon")).id("btn-pause").button(T("Pause"), {
@@ -513,8 +549,7 @@ function playView(L: Layout, live: boolean): void {
         para(objective, 150, "objective", "hud-objective");
         para(progressText, 150, "progress", "hud-progress");
         ui.row("hud-nums", () => {
-          ui.style(__l10nStyle("timer"), __l10nStyle({ text: { numerals: "tabular" } } as ui.Style)).id("hud-timer").label(fmtTime(st.elapsedMs));
-          ui.style(__l10nStyle("score"), __l10nStyle({ text: { numerals: "tabular" } } as ui.Style)).id("hud-score").label(String(R.totalScore(st)));
+          if (!unscored) { timer(); score(); }
           pauseBtn();
         }, { spacing: 10, align: "center" });
         if (limit) ui.style(__l10nStyle("limit")).id("hud-limit").label(limit);
@@ -524,17 +559,19 @@ function playView(L: Layout, live: boolean): void {
   } else {
     ui.place("hud-top", { anchor: "top-start", x: pad, y: 8 }, () => {
       ui.row("hud-row", () => {
-        const right = 160 + (limit ? 0 : 0);
+        const right = unscored ? 44 : 160;
         ui.column("hud-obj", () => {
           para(objective, L.lw - 2 * pad - right - 20, "objective", "hud-objective");
           ui.style(__l10nStyle("progress")).id("hud-progress").label(progressText);
         }, { spacing: 2 });
         ui.spacer();
-        ui.column("hud-time", () => {
-          ui.style(__l10nStyle("timer"), __l10nStyle({ text: { numerals: "tabular" } } as ui.Style)).id("hud-timer").label(fmtTime(st.elapsedMs));
-          if (limit) ui.style(__l10nStyle("limit")).id("hud-limit").label(limit);
-        }, { spacing: 2, align: "end" });
-        ui.style(__l10nStyle("score"), __l10nStyle({ text: { numerals: "tabular" } } as ui.Style)).id("hud-score").label(String(R.totalScore(st)));
+        if (!unscored) {
+          ui.column("hud-time", () => {
+            timer();
+            if (limit) ui.style(__l10nStyle("limit")).id("hud-limit").label(limit);
+          }, { spacing: 2, align: "end" });
+          score();
+        }
         pauseBtn();
       }, { width: L.lw - 2 * pad, spacing: L.phone ? 8 : 16, align: "start" });
     });
@@ -559,7 +596,7 @@ function boardOverlay(st: State, live: boolean, L: Layout): void {
     const r = render.tileRect(t.id);
     if (!r) continue;
     const isFree = free.has(t.id), sel = st.selected === t.id;
-    if (live) ui.target(isFree ? tileLabel(t, true, sel) : tileLabel(t, false, sel), r, { role: "button" });
+    if (live) ui.target(tileLabel(t, isFree, sel, R.faceUp(st, t)), r, { role: "button" });
     // #board-mirror button: 44 px square at the tile's centre; free tiles' borders show faintly, the selected one in the accent
     if (isFree || sel) {
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
@@ -575,7 +612,7 @@ function boardOverlay(st: State, live: boolean, L: Layout): void {
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
       const s = Math.max(44 * sc, Math.min(r.width, r.height) * 0.6);
       draw.box(cx - s / 2, cy - s / 2, s, s, { radius: 8, border: { width: 3, color: token("focus") } } as ui.Style);
-      const label = faceText(t.face);
+      const label = R.faceUp(st, t) ? faceText(t.face) : T("Face-down tile");
       const lw = (ui.measureText(label, { style: "toast-text" }).width) + 16 * sc;
       draw.box(cx - lw / 2, cy + s / 2 + 4 * sc, lw, 24 * sc, { background: "#000000a0", radius: 6 } as ui.Style);
       draw.text(label, cx, cy + s / 2 + 7 * sc, __l10nDrawOptions({ size: 12.8 * sc, align: "center", color: token("text") }));

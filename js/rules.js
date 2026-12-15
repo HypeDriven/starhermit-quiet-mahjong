@@ -6,6 +6,8 @@
  * serialization + migration, state hashing, and replay.
  */
 
+import { layoutPositions } from './layouts.js';
+
 export const RULES_VERSION = 1;
 export const CONTENT_VERSION = 1;
 
@@ -52,6 +54,8 @@ export const FACE_GLYPHS = {
   wind: ['→', '↗', '↑', '↖'],
   star: ['☆', '★', '✦', '✧'],
   lantern: ['♦', '♢', '✺', '☼'],
+  wild: ['✶'],
+  back: ['❖'],
 };
 export const FACE_NAMES = {};
 for (const s of SUITS) for (let r = 1; r <= SUIT_RANKS; r++) {
@@ -64,7 +68,15 @@ export function faceGlyph(face) {
   const [fam, r] = face.split('-');
   return FACE_GLYPHS[fam][Number(r) - 1];
 }
-export function faceName(face) { return FACE_NAMES[face] || face; }
+export function faceName(face) { return face === 'wild-1' ? 'Wild tile' : FACE_NAMES[face] || face; }
+export function displayFace(tile) { return tile.wild ? 'wild-1' : tile.face; }
+
+/** Memory boards: a tile shows its face only while selected or just missed. */
+export function faceUp(state, tile) {
+  return state.config?.memory !== true || state.selected === tile.id || (state.shown || []).includes(tile.id);
+}
+/** The face to draw for a tile ('back-1' for a face-down memory tile). */
+export function visibleFace(state, tile) { return faceUp(state, tile) ? displayFace(tile) : 'back-1'; }
 
 /** Build `pairCount` distinct faces, deterministic for a seed. */
 function facesFor(seed, pairCount) {
@@ -96,7 +108,9 @@ export const LAYOUT_TIERS = {
   grand:  { pairs: 54, name: 'Grand' },
 };
 
-export function layoutFor(tier, seed = 0) {
+export function layoutFor(tier, seed = 0, layout = null) {
+  const authored = layout ? layoutPositions(layout) : null;
+  if (authored) return authored;
   const t = LAYOUT_TIERS[tier] || LAYOUT_TIERS.medium;
   const n = t.pairs * 2;
   const rng = makeRng(seed ^ 0x9e3779b9, 'layout:' + tier);
@@ -154,13 +168,27 @@ export function layoutFor(tier, seed = 0) {
 
 /* ------------------------------------------------------ Tile dealing */
 
+/** Two random free tiles to deal one face to. A pair that would leave fewer than two free tiles
+ * among the rest (e.g. two stacked tiles last) is passed over, so the deal stays solvable. */
+function pickPair(free, cur, rng) {
+  let a, b;
+  for (let attempt = 0; attempt < 24; attempt++) {
+    a = free[Math.floor(rng() * free.length)];
+    b = a;
+    while (b === a) b = free[Math.floor(rng() * free.length)];
+    const rest = cur.filter(t => t !== a && t !== b);
+    if (rest.length === 0 || rest.filter(t => isFree(t, rest)).length >= 2) break;
+  }
+  return [a, b];
+}
+
 /**
  * Deal faces onto positions such that the layout is always solvable:
  * repeatedly pick two currently-free positions and assign them the next
  * pair face, simulating the removal order.
  */
-export function buildTiles(seed, tier) {
-  const positions = layoutFor(tier, seed);
+export function buildTiles(seed, tier, wildTile = false, layout = null) {
+  const positions = layoutFor(tier, seed, layout);
   const pairCount = positions.length / 2;
   const faces = facesFor(seed, pairCount);
   const rng = makeRng(seed, 'deal');
@@ -174,10 +202,9 @@ export function buildTiles(seed, tier) {
     const free = cur.filter(t => isFree(t, cur));
     const face = faces[pair % faces.length];
     if (free.length >= 2) {
-      const a = free[Math.floor(rng() * free.length)];
-      let b = a;
-      while (b === a) b = free[Math.floor(rng() * free.length)];
+      const [a, b] = pickPair(free, cur, rng);
       a.face = face; b.face = face;
+      if (wildTile && pair === 0) a.wild = true;
       alive.delete(a.id); alive.delete(b.id);
       pair++;
     } else {
@@ -224,6 +251,7 @@ export function legalPairs(state) {
   const free = freeTiles(state);
   const byFace = new Map();
   for (const t of free) {
+    if (t.wild) continue;
     if (!byFace.has(t.face)) byFace.set(t.face, []);
     byFace.get(t.face).push(t);
   }
@@ -232,6 +260,14 @@ export function legalPairs(state) {
     for (let i = 0; i < group.length; i++)
       for (let j = i + 1; j < group.length; j++)
         pairs.push([group[i].id, group[j].id]);
+  const wild = free.find(t => t.wild);
+  if (wild) {
+    const twin = free.find(t => t !== wild && t.face === wild.face);
+    if (twin) pairs.unshift([wild.id, twin.id]);
+    for (const t of free) {
+      if (t !== wild && t !== twin) pairs.push([wild.id, t.id]);
+    }
+  }
   return pairs;
 }
 
@@ -268,13 +304,15 @@ export function init(config) {
     contentVersion: CONTENT_VERSION,
     ...config,
   };
-  const tiles = buildTiles(cfg.seed, cfg.tier);
+  const tiles = buildTiles(cfg.seed, cfg.tier, cfg.wildTile === true, cfg.layout || null);
   return {
     version: RULES_VERSION,
     contentVersion: cfg.contentVersion,
     config: cfg,
     tiles,
     selected: null,
+    shown: [],
+    misses: 0,
     tick: 0,
     elapsedMs: 0,
     taps: 0,
@@ -284,6 +322,7 @@ export function init(config) {
     shuffles: 0,
     pairsRemoved: 0,
     streak: 0,
+    lastMatchMs: null,
     bestStreak: 0,
     noHintStreak: 0,
     score: { pairs: 0, streak: 0, time: 0, completion: 0, penalties: 0 },
@@ -299,6 +338,8 @@ export const SCORE = {
   PAIR: 50,
   LAYER_BONUS: 10,
   STREAK_STEP: 15,
+  COMBO_TIER_BONUS: 10, // extra per match for every 3 matches in the run
+  COMBO_WINDOW_MS: 8000, // longest pause that keeps a run alive
   TIME_PER_SECOND_UNDER_PAR: 2,
   COMPLETION: 500,
   HINT_PENALTY: 25,
@@ -307,12 +348,21 @@ export const SCORE = {
   UNDO_PENALTY: 10,
 };
 
+/** Bonus for the nth consecutive match: the flat step plus a rising tier
+ * that grows every third match (run of 1 earns nothing; capped at 10 steps). */
+export function comboBonus(run) {
+  const k = Math.min(Math.max(run - 1, 0), 10);
+  return k * SCORE.STREAK_STEP + Math.floor(k / 3) * SCORE.COMBO_TIER_BONUS;
+}
+
 export function totalScore(state) {
+  if (state.config?.unscored) return 0;
   const s = state.score;
   return s.pairs + s.streak + s.time + s.completion + s.penalties;
 }
 
 export function scoreBreakdown(state) {
+  if (state.config?.unscored) return [];
   const s = state.score;
   return [
     { key: 'pairs', label: 'Pairs removed', value: s.pairs },
@@ -396,6 +446,7 @@ export function apply(state, cmd) {
   switch (cmd.t) {
     case 'tick': {
       if (state.status !== 'active') return fail(state, ERR.NOT_ACTIVE);
+      if (state.config.unscored) return { state, events };
       const ms = Math.max(0, Math.min(60000, Math.floor(cmd.ms || 0)));
       state.elapsedMs += ms;
       checkLimits(state, events);
@@ -429,6 +480,8 @@ export function apply(state, cmd) {
         return fail(state, ERR.NOT_FREE, tile.id, events);
       }
       state.taps++;
+      const memory = state.config.memory === true;
+      if (memory && state.shown?.length) state.shown = [];
       if (state.selected == null) {
         state.selected = tile.id;
         events.push({ type: 'select', id: tile.id });
@@ -446,7 +499,17 @@ export function apply(state, cmd) {
         events.push({ type: 'select', id: tile.id });
         return { state, events };
       }
-      if (first.face !== tile.face) {
+      if (memory && first.face !== tile.face) {
+        // A missed peek costs the run, not points: both faces stay up until the next tap.
+        state.misses = (state.misses || 0) + 1;
+        state.selected = null;
+        state.streak = 0;
+        state.shown = [first.id, tile.id];
+        events.push({ type: 'miss', ids: [first.id, tile.id] });
+        checkLimits(state, events);
+        return { state, events };
+      }
+      if (first.face !== tile.face && !first.wild && !tile.wild) {
         state.invalid++; state.score.penalties -= SCORE.INVALID_PENALTY;
         state.selected = tile.id;
         state.streak = 0;
@@ -457,16 +520,33 @@ export function apply(state, cmd) {
       // Valid pair removal.
       first.removed = true; tile.removed = true;
       state.selected = null;
+      state.shown = [];
       state.pairsRemoved++;
+      // A pause in matching (on the running clock) ends the combo run.
+      if (state.lastMatchMs != null && state.elapsedMs - state.lastMatchMs > SCORE.COMBO_WINDOW_MS) {
+        state.streak = 0;
+      }
+      state.lastMatchMs = state.elapsedMs;
       state.streak++;
       state.noHintStreak++;
       state.bestStreak = Math.max(state.bestStreak, state.streak);
       const pairPts = SCORE.PAIR + tile.z * SCORE.LAYER_BONUS;
-      const streakPts = Math.min(state.streak - 1, 10) * SCORE.STREAK_STEP;
+      const streakPts = comboBonus(state.streak);
       state.score.pairs += pairPts;
       state.score.streak += streakPts;
-      state.history.push({ a: first.id, b: tile.id, pairPts, streakPts });
-      events.push({ type: 'remove', ids: [first.id, tile.id], face: tile.face, streak: state.streak });
+      const removal = { a: first.id, b: tile.id, pairPts, streakPts };
+      const wild = first.wild ? first : tile.wild ? tile : null;
+      if (wild && first.face !== tile.face) {
+        const partner = wild === first ? tile : first;
+        // Keep every remaining face paired after spending the wild tile.
+        const twin = live.find(t => !t.removed && t.face === partner.face);
+        if (twin) {
+          removal.retuned = { id: twin.id, face: twin.face };
+          twin.face = wild.face;
+        }
+      }
+      state.history.push(removal);
+      events.push({ type: 'remove', ids: [first.id, tile.id], face: wild ? displayFace(wild) : tile.face, streak: state.streak });
       finalizeIfTerminal(state, events);
       checkLimits(state, events);
       return { state, events };
@@ -486,6 +566,10 @@ export function apply(state, cmd) {
       if (state.status !== 'active' && state.status !== 'paused') return fail(state, ERR.NOT_ACTIVE);
       if (state.config.allowUndo !== true || state.history.length === 0) return fail(state, ERR.NO_UNDO);
       const last = state.history.pop();
+      if (last.retuned) {
+        const twin = state.tiles.find(t => t.id === last.retuned.id);
+        if (twin) twin.face = last.retuned.face;
+      }
       for (const id of [last.a, last.b]) {
         const t = state.tiles.find(x => x.id === id);
         if (t) t.removed = false;
@@ -524,9 +608,7 @@ export function apply(state, cmd) {
         const free = cur.filter(t => isFree(t, cur));
         const face = pairFaces[p++];
         if (free.length >= 2) {
-          const a = free[Math.floor(rng() * free.length)];
-          let b = a;
-          while (b === a) b = free[Math.floor(rng() * free.length)];
+          const [a, b] = pickPair(free, cur, rng);
           a.face = face; b.face = face;
           alive.delete(a.id); alive.delete(b.id);
         } else {
@@ -539,6 +621,8 @@ export function apply(state, cmd) {
         }
       }
       state.shuffles++;
+      state.shown = [];
+      if (state.history.some(removal => removal.retuned)) state.history = [];
       state.streak = 0;
       state.selected = null;
       state.score.penalties -= SCORE.SHUFFLE_PENALTY;
@@ -564,8 +648,9 @@ export function hashState(state) {
     state.tick, state.elapsedMs, state.taps, state.invalid, state.hints,
     state.undos, state.shuffles, state.pairsRemoved, state.status,
     totalScore(state), state.selected,
-    state.tiles.map(t => (t.removed ? '1' : '0') + ':' + t.face).join(','),
+    state.tiles.map(t => (t.removed ? '1' : '0') + ':' + t.face + (t.wild ? ':wild' : '')).join(','),
   ];
+  if (state.config?.memory) parts.push(state.misses || 0, (state.shown || []).join('.'));
   return hashSeed(parts.join('|'));
 }
 
@@ -587,6 +672,9 @@ export function deserialize(json) {
   if (!Array.isArray(s.tiles)) throw new Error('bad-save-tiles');
   if (!s.score) s.score = { pairs: 0, streak: 0, time: 0, completion: 0, penalties: 0 };
   if (!Array.isArray(s.history)) s.history = [];
+  if (s.lastMatchMs === undefined) s.lastMatchMs = null; // older saves: no pause history
+  if (!Array.isArray(s.shown)) s.shown = [];
+  if (typeof s.misses !== 'number') s.misses = 0;
   return s;
 }
 

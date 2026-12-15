@@ -1,0 +1,27 @@
+# Practice setup on a portrait phone, with the timer and score turned off.
+# viewport 390x844@3
+until 300 Quiet Mahjong
+frames 20
+touch =Play
+until 60 Choose a mode
+frames 10
+touch Practice
+until 60 Relaxed play
+frames 10
+touch =Hide clock and score
+frames 10
+save unscored-setup
+touch =Start
+until 120 Clear the board
+frames 66
+expect =24 pairs
+save unscored-board
+touch =Hint
+frames 12
+touch =Pause
+until 60 =Resume
+frames 5
+touch =Resume
+until 60 Clear the board
+expect =24 pairs
+save unscored-resumed

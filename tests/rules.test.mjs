@@ -116,6 +116,89 @@ function eq(a, b, name) { ok(JSON.stringify(a) === JSON.stringify(b), `${name} (
   ok(removed > 0, 'undo score revert exercised');
 }
 
+/* ------------------------------------------------------ rising combo */
+{
+  const S = R.SCORE;
+  eq([1, 2, 3, 4, 5].map(R.comboBonus),
+    [0, S.STREAK_STEP, 2 * S.STREAK_STEP, 3 * S.STREAK_STEP + S.COMBO_TIER_BONUS, 4 * S.STREAK_STEP + S.COMBO_TIER_BONUS],
+    'combo bonus steps up above the flat streak');
+  ok(R.comboBonus(4) > 3 * S.STREAK_STEP, 'tier bonus exceeds flat streak');
+
+  const play = (s, gapMs) => {
+    const [a, b] = R.legalPairs(s)[0];
+    if (gapMs) R.apply(s, { t: 'tick', ms: gapMs });
+    R.apply(s, { t: 'tap', id: a });
+    R.apply(s, { t: 'tap', id: b });
+  };
+  const s = R.init({ seed: 14, tier: 'medium' });
+  for (let i = 0; i < 4; i++) play(s, 1000);
+  eq(s.streak, 4, 'quick matches build the run');
+  eq(s.score.streak, 0 + 15 + 30 + 55, 'run awards stepped bonuses');
+  play(s, R.SCORE.COMBO_WINDOW_MS + 1);
+  eq(s.streak, 1, 'a pause in matching resets the run');
+  eq(s.score.streak, 100, 'reset match earns no combo bonus');
+
+  // Older saves without lastMatchMs load and keep playing.
+  const old = R.cloneState(R.init({ seed: 14, tier: 'medium' }));
+  delete old.lastMatchMs;
+  const loaded = R.deserialize(JSON.stringify(old));
+  play(loaded, 0);
+  eq(loaded.streak, 1, 'legacy save without lastMatchMs plays on');
+}
+
+/* ------------------------------------------------- authored layouts */
+{
+  const cfg = C.layoutConfig('pagoda', { seed: 5 });
+  const s = R.init(cfg);
+  eq(s.tiles.length, 52, 'a shelf layout deals its authored tiles');
+  ok(s.tiles.every(t => t.z === 0 || s.tiles.some(o => o.z === t.z - 1 && Math.abs(o.x - t.x) < 2 && Math.abs(o.y - t.y) < 2)), 'upper tiles rest on tiles');
+  eq(R.hashState(R.init(cfg)), R.hashState(s), 'a layout deal is deterministic');
+  ok(C.SHELF.length >= 8 && C.PACKS.length >= 3, 'a shelf and rotating packs exist');
+  const a = C.activePack('2026-12-05'), b = C.activePack(a.until);
+  ok(a.pack.id !== b.pack.id && a.until > '2026-12-05', 'the pack rotates after its window');
+  eq(C.activePack('2026-12-05').pack.id, C.activePack('2026-12-16').pack.id, 'a pack stays for its whole window');
+}
+
+/* ----------------------------------------------------------- memory */
+{
+  const cfg = C.CHALLENGES.find(c => c.id === 'ch-memory').config;
+  const s = R.init(cfg);
+  ok(s.tiles.every(t => !R.faceUp(s, t)) && R.visibleFace(s, s.tiles[0]) === 'back-1', 'memory tiles start face down');
+  const free = R.freeTiles(s);
+  const [x, y] = R.legalPairs(s)[0];
+  const other = free.find(t => t.face !== s.tiles[x].face);
+  R.apply(s, { t: 'tap', id: x });
+  ok(R.faceUp(s, s.tiles[x]) && !R.faceUp(s, other), 'a peeked tile shows its face');
+  const miss = R.apply(s, { t: 'tap', id: other.id });
+  ok(!miss.error && miss.events[0].type === 'miss', 'a missed peek is an event, not an error');
+  eq(s.misses, 1, 'misses are counted');
+  ok(R.faceUp(s, s.tiles[x]) && R.faceUp(s, other) && s.selected === null && s.streak === 0, 'a miss leaves both faces up until the next tap');
+  eq(s.score.penalties, 0, 'a miss costs no points');
+  R.apply(s, { t: 'tap', id: x });
+  ok(!R.faceUp(s, other) && R.faceUp(s, s.tiles[x]), 'the next tap turns the missed tiles back');
+  R.apply(s, { t: 'tap', id: y });
+  ok(s.tiles[x].removed && s.tiles[y].removed && s.pairsRemoved === 1, 'a matching peek removes the pair');
+  const loaded = R.deserialize(R.serialize(s));
+  eq(R.hashState(loaded), R.hashState(s), 'a memory round survives a save');
+  eq(R.hashState(R.replay(cfg, [{ t: 'tap', id: x }, { t: 'tap', id: other.id }, { t: 'tap', id: x }, { t: 'tap', id: y }]).state), R.hashState(s), 'a memory round replays');
+}
+
+/* ----------------------------------------------------- daily trophies */
+{
+  const d = { '2026-11-30': {}, '2026-12-01': {} };
+  eq(C.weekTrophy(d, '2026-12-05').tier, null, 'two dailies earn no trophy');
+  d['2026-12-03'] = {};
+  eq(C.weekTrophy(d, '2026-12-06').tier.key, 'bronze', 'three dailies in a week earn bronze');
+  eq(C.weekTrophy(d, '2026-12-06').next.key, 'silver', 'silver is next');
+  eq(C.weekTrophy(d, '2026-12-07').count, 0, 'a new week starts at zero');
+  d['2026-12-04'] = {}; d['2026-12-05'] = {};
+  eq(C.weekTrophy(d, '2026-12-05').tier.key, 'silver', 'five dailies earn silver');
+  d['2026-12-06'] = {}; d['2026-12-02'] = {};
+  eq(C.weekTrophy(d, '2026-12-05').tier.key, 'gold', 'all seven earn gold');
+  d['2026-11-10'] = {};
+  eq(C.trophyShelf(d), { bronze: 0, silver: 0, gold: 1, total: 1 }, 'the shelf counts each week once; a lone day earns nothing');
+}
+
 /* ----------------------------------------------------------- shuffle */
 {
   const s = R.init({ seed: 9, tier: 'medium' });
@@ -299,6 +382,36 @@ function eq(a, b, name) { ok(JSON.stringify(a) === JSON.stringify(b), `${name} (
   const step = R.tutorialStep(s);
   ok(step.kind === 'pair' && step.ids.length === 2, 'tutorial step from legal API');
   ok(C.ACHIEVEMENTS.every(a => /^[a-z0-9-]+$/.test(a.key)), 'achievement keys stable lowercase');
+}
+
+{
+  const challenge = C.CHALLENGES.find(ch => ch.id === 'ch-wild');
+  const state = R.init({ ...challenge.config, allowUndo: true });
+  const free = R.freeTiles(state);
+  const wild = free.find(t => t.wild);
+  const partner = free.find(t => t.face !== wild.face);
+  const twin = state.tiles.find(t => t !== partner && t.face === partner.face);
+  const previousFace = twin.face;
+  eq(state.tiles.filter(t => t.wild).length, 1, 'a single wild tile is dealt');
+  eq(R.legalPairs(state).filter(pair => pair[0] === wild.id).length, free.length - 1, 'wild matches every other free tile');
+  R.apply(state, { t: 'tap', id: partner.id });
+  R.apply(state, { t: 'tap', id: wild.id });
+  ok(wild.removed && partner.removed, 'mismatched wild pair clears both tiles');
+  eq(twin.face, wild.face, 'remaining twins share a face');
+  const restored = R.deserialize(R.serialize(state));
+  eq(R.hashState(restored), R.hashState(state), 'wild pair survives a save round trip');
+  R.apply(state, { t: 'undo' });
+  ok(!wild.removed && !partner.removed && twin.face === previousFace, 'undo restores the original tiles and the retuned face');
+}
+
+{
+  const state = R.init({ tier: 'lesson', unscored: true });
+  R.apply(state, { t: 'tick', ms: 12000 });
+  for (const id of R.legalPairs(state)[0]) R.apply(state, { t: 'tap', id });
+  eq(state.elapsedMs, 0, 'unscored practice has no clock');
+  eq(state.pairsRemoved, 1, 'unscored practice still removes matching pairs');
+  eq(R.totalScore(state), 0, 'unscored practice does not report points');
+  eq(R.scoreBreakdown(state), [], 'unscored practice has no score breakdown');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

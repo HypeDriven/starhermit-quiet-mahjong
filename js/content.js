@@ -3,6 +3,9 @@
  * themes, achievements. Pure data + tiny helpers; no DOM, no Three.js.
  */
 import { hashSeed } from './rules.js';
+import { SHELF, PACKS, activePack, layoutDef, layoutPositions } from './layouts.js';
+
+export { SHELF, PACKS, activePack, layoutDef };
 
 export const CONTENT_ID = 'quiet-mahjong';
 export const CONTENT_VERSION = 1;
@@ -154,6 +157,18 @@ export const CHALLENGES = [
     config: { mode: 'challenge', tier: 'grand', seed: hashSeed('challenge:grand'),
       allowHints: false, allowUndo: false, allowShuffle: true, parMs: 18 * 60 * 1000 },
   },
+  {
+    id: 'ch-wild', name: 'Wild Pair', theme: 'moonlit-garden',
+    description: 'Match the wild tile with any free tile. Its partner’s twin changes face when needed.',
+    config: { mode: 'challenge', tier: 'small', seed: hashSeed('challenge:wild'),
+      wildTile: true, allowHints: true, allowUndo: false, allowShuffle: true, parMs: 8 * 60 * 1000 },
+  },
+  {
+    id: 'ch-memory', name: 'Memory Garden', theme: 'plum-dawn',
+    description: 'Every tile starts face down. Peek at two free tiles; a match leaves, a miss turns back.',
+    config: { mode: 'challenge', tier: 'small', seed: hashSeed('challenge:memory'), memory: true,
+      allowHints: false, allowUndo: false, allowShuffle: false, parMs: 8 * 60 * 1000 },
+  },
 ];
 
 /* ------------------------------------------------------- Achievements */
@@ -180,4 +195,53 @@ export function dailyConfig(dateIso, seed) {
     parMs: (tier === 'small' ? 5 : tier === 'medium' ? 8 : tier === 'large' ? 12 : 18) * 60 * 1000,
     dateIso,
   };
+}
+
+/* ----------------------------------------------- Shelf layouts, memory */
+
+/** Ruleset for a round on an authored layout (the shelf or the rotating pack). */
+export function layoutConfig(id, { memory = false, unscored = false, seed = 1 } = {}) {
+  const def = layoutDef(id);
+  const pairs = layoutPositions(id).length / 2;
+  return {
+    mode: 'practice', tier: def.tier, layout: id, seed,
+    allowUndo: !memory, allowShuffle: true, allowHints: !memory,
+    parMs: Math.min(24, Math.max(3, Math.round(pairs / 3))) * 60 * 1000,
+    ...(memory ? { memory: true } : {}), unscored,
+  };
+}
+export function layoutPairs(id) { return layoutPositions(id).length / 2; }
+
+/* ------------------------------------------------------- Daily trophies */
+
+export const TROPHY_TIERS = [
+  { key: 'bronze', name: 'Bronze trophy', days: 3 },
+  { key: 'silver', name: 'Silver trophy', days: 5 },
+  { key: 'gold', name: 'Gold trophy', days: 7 },
+];
+
+/** Monday (UTC) of the week holding `dateIso`. */
+export function weekStart(dateIso) {
+  const d = new Date(dateIso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+/** Dailies cleared in the week of `dateIso`, and the trophy that earns (null below 3). */
+export function weekTrophy(dailies, dateIso) {
+  const start = weekStart(dateIso);
+  const count = Object.keys(dailies || {}).filter(d => weekStart(d) === start).length;
+  const tier = [...TROPHY_TIERS].reverse().find(t => count >= t.days) || null;
+  const next = TROPHY_TIERS.find(t => count < t.days) || null;
+  return { start, count, tier, next };
+}
+/** Every week's best trophy, counted by tier. A week's set, not one day, earns it. */
+export function trophyShelf(dailies) {
+  const weeks = new Map();
+  for (const d of Object.keys(dailies || {})) weeks.set(weekStart(d), (weeks.get(weekStart(d)) || 0) + 1);
+  const out = { bronze: 0, silver: 0, gold: 0, total: 0 };
+  for (const n of weeks.values()) {
+    const t = [...TROPHY_TIERS].reverse().find(x => n >= x.days);
+    if (t) { out[t.key]++; out.total++; }
+  }
+  return out;
 }

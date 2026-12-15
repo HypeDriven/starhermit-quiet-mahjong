@@ -13,13 +13,14 @@ import * as C from '../js/content.js';
 
 const FAM = { moon: 'moon', petal: 'petal', wave: 'wave', stone: 'stone', wind: 'wind', star: 'star', lantern: 'lantern' };
 const faceLabel = (face) => { const [f, r] = face.split('-'); return `${FAM[f]} ${r}`; };
-function label(t, free, sel) {
-  return `${faceLabel(t.face)}, layer ${t.z + 1}, ${free ? 'free' : 'blocked'}${sel ? ', selected' : ''}`;
+function label(t, free, sel, up = true) {
+  const face = !up ? 'Face-down tile' : t.wild ? R.faceName(R.displayFace(t)) : faceLabel(t.face);
+  return `${face}, layer ${t.z + 1}, ${free ? 'free' : 'blocked'}${sel ? ', selected' : ''}`;
 }
 /** The click line for a tile: its exact name, with #N among the live tiles (build order) sharing it. */
 function clickLine(s, id, verb) {
   const free = new Set(R.freeTiles(s).map((t) => t.id));
-  const names = s.tiles.filter((t) => !t.removed).map((t) => ({ id: t.id, name: label(t, free.has(t.id), s.selected === t.id) }));
+  const names = s.tiles.filter((t) => !t.removed).map((t) => ({ id: t.id, name: label(t, free.has(t.id), s.selected === t.id, R.faceUp(s, t)) }));
   const me = names.find((n) => n.id === id);
   const same = names.filter((n) => n.name === me.name);
   const nth = same.findIndex((n) => n.id === id) + 1;
@@ -87,8 +88,8 @@ function keyPath(s, from, to) {
  * The lines that clear a round: `mode` "click" | "touch" (presses by name) or "keys" (arrows + Enter).
  * Returns { lines, state }. `firstPairOnly`: stop after one pair.
  */
-function solveLines(config, mode, { maxPairs = Infinity } = {}) {
-  const s = R.init(config);
+function solveLines(config, mode, { maxPairs = Infinity, state = R.init(config) } = {}) {
+  const s = state;
   const lines = [];
   let focus = null, pairs = 0;
   while (s.status === 'active' && pairs < maxPairs) {
@@ -175,6 +176,80 @@ function sprintPhone() {
     'touch Score chase', 'until 60 Leaderboards', 'frames 10', 'save phone-scores',
   ];
 }
+export function wildPhone() {
+  const ch = C.CHALLENGES.find(c => c.id === 'ch-wild');
+  const state = R.init(ch.config);
+  const free = R.freeTiles(state);
+  const wild = free.find(t => t.wild);
+  const partner = free.find(t => t.face !== wild.face);
+  const match = [wild, partner].flatMap(t => {
+    const line = clickLine(state, t.id, 'touch');
+    R.apply(state, { t: 'tap', id: t.id });
+    return [line, 'frames 10'];
+  });
+  const { lines } = solveLines(ch.config, 'touch', { state });
+  return [
+    '# viewport 390x844@3',
+    'until 300 Quiet Mahjong', 'frames 30',
+    'touch =Play', 'until 60 Choose a mode', 'frames 10',
+    'touch Challenge', 'until 60 Constrained goals', 'frames 10',
+    'touch Wild Pair', 'until 60 Its partner’s twin changes face', 'frames 10', 'save wild-setup',
+    'touch =Start', 'until 120 Clear the board', 'frames 45', 'save wild-before',
+    ...match,
+    'until 60 1 / 12 pairs', 'save wild-after',
+    'touch =Pause', 'until 60 Paused', 'frames 10',
+    'touch =Resume', 'until 60 1 / 12 pairs', 'frames 15',
+    ...lines,
+    'until 120 Every pair found', 'frames 20', 'expect Achievements: First Clear', 'save wild-results',
+    'touch =Home', 'until 60 Quiet Mahjong', 'frames 10',
+  ].join('\n') + '\n';
+}
+/** Memory Garden on a phone: face-down tiles, a missed peek, then the board cleared by peeking pairs. */
+export function memoryPhone() {
+  const ch = C.CHALLENGES.find(c => c.id === 'ch-memory');
+  const state = R.init(ch.config);
+  const free = R.freeTiles(state);
+  const a = free[0], c = free.find(t => t.face !== a.face);
+  const miss = [a, c].flatMap(t => {
+    const line = clickLine(state, t.id, 'touch');
+    R.apply(state, { t: 'tap', id: t.id });
+    return [line, 'frames 10'];
+  });
+  const { lines } = solveLines(ch.config, 'touch', { state, maxPairs: 1 });
+  return [
+    '# viewport 390x844@3',
+    'until 300 Quiet Mahjong', 'frames 30',
+    'touch =Play', 'until 60 Choose a mode', 'frames 10',
+    'touch Challenge', 'until 60 Constrained goals', 'frames 10',
+    'touch Memory Garden', 'until 60 Every tile starts face down', 'frames 10', 'save memory-setup',
+    'touch =Start', 'until 120 Clear the board', 'frames 45', 'save memory-before',
+    'expect Face-down tile, layer 1, free',
+    ...miss,
+    'until 60 No match', 'save memory-miss',
+    'touch =Pause', 'until 60 Paused', 'frames 10',
+    'touch =Resume', 'until 60 Clear the board', 'frames 15',
+    ...lines,
+    'until 60 1 / 12 pairs', 'save memory-pair',
+    'touch =Pause', 'until 60 Paused', 'frames 10',
+    'touch =Leave round', 'until 60 Quiet Mahjong', 'frames 10',
+  ].join('\n') + '\n';
+}
+/** Practice's layout shelf and rotating pack on a phone, a shelf round started with the memory option. */
+export function shelfPhone() {
+  return [
+    '# viewport 390x844@3',
+    'until 300 Quiet Mahjong', 'frames 30',
+    'touch =Play', 'until 60 Choose a mode', 'frames 10',
+    'touch Practice', 'until 60 Relaxed play', 'frames 10',
+    'expect Layout shelf', 'expect Extra boards on the shelf until',
+    'touch =Memory: tiles start face down', 'until 60 A miss turns both back', 'frames 10', 'save shelf-setup',
+    'touch Crescent', 'frames 10',
+    'touch =Start', 'until 120 Clear the board', 'frames 45', 'save shelf-board',
+    'expect 0 / 9 pairs', 'expect Face-down tile, layer 2, free',
+    'touch =Pause', 'until 60 Paused', 'frames 10',
+    'touch =Leave round', 'until 60 Quiet Mahjong', 'frames 10',
+  ].join('\n') + '\n';
+}
 // 4. phone held sideways, by touch: Journey stage 2 (via the stage list), a shuffle, the settings sheet, then the board cleared.
 function landscape() {
   const st = C.JOURNEY_STAGES[1];
@@ -208,6 +283,7 @@ export function dailyPlay(date) {
   return `# Today's Daily (${date}), generated by tests/native.mjs with tools/gen-plays.mjs dailyPlay: the setup, the board cleared, the results.\n` + [
     'until 300 Quiet Mahjong', 'frames 60',
     'click =Daily challenge', 'until 60 One shared seed', 'frames 10', 'save daily-setup',
+    'expect 0 of 3 dailies cleared this week', 'expect Clear 3 dailies in one week',
     'click =Start', 'until 120 Clear the board', 'frames 60',
     ...lines,
     'until 120 Every pair found', 'frames 20', 'save daily-results', 'expect Board clear',

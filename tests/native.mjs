@@ -6,19 +6,18 @@
 // the files, i.e. that `npm run package` ran after the last change. Today's
 // Daily is solved by a script generated now (tests/native/generated/, ignored by
 // git): its board depends on the UTC date. STARHERMIT
-// names the runtime (default: the published 1.47.0 Linux runtime under
-// ~/sh/runtime); TSC the TypeScript compiler (default ~/sh/runtime/ts).
+// names the runtime (defaults to starhermit on PATH); TSC selects the
+// TypeScript compiler (default ~/sh/runtime/ts).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dailyPlay } from '../tools/gen-plays.mjs';
+import { dailyPlay, memoryPhone, shelfPhone, wildPhone } from '../tools/gen-plays.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const fallback = join(homedir(), 'sh/runtime/1.55.0/starhermit-1.55.0-linux-x86_64/starhermit');
-const exe = process.env.STARHERMIT || (existsSync(fallback) ? fallback : null);
+const exe = process.env.STARHERMIT || 'starhermit';
 const tsc = process.env.TSC || join(homedir(), 'sh/runtime/ts/node_modules/.bin/tsc');
 let failed = 0;
 const fail = (name, e) => { failed++; console.log(`not ok - ${name}\n${String(e.stderr || e.stdout || e.message || e).trim()}`); };
@@ -39,10 +38,6 @@ if (existsSync(tsc)) {
   catch (e) { fail('tsc', e); }
 } else console.log('SKIP tsc: set TSC to a TypeScript 5 compiler');
 
-if (!exe) {
-  console.log('SKIP engine checks: set STARHERMIT to the engine runtime');
-  process.exit(failed ? 1 : 0);
-}
 try {
   const out = execFileSync(exe, ['check', '.', '--quiet', '--no-motion-blur'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const warnings = out.split('\n').filter((l) => /^warning/i.test(l));
@@ -51,10 +46,14 @@ try {
 } catch (e) { fail('starhermit check', e); }
 mkdirSync(join(root, 'tests', 'native', 'generated'), { recursive: true });
 writeFileSync(join(root, 'tests', 'native', 'generated', 'daily.play'), dailyPlay(new Date().toISOString().slice(0, 10)));
-const plays = readdirSync(join(root, 'tests', 'native')).filter((n) => n.endsWith('.play')).sort().concat('generated/daily.play');
+writeFileSync(join(root, 'tests', 'native', 'generated', 'wild-phone.play'), wildPhone());
+writeFileSync(join(root, 'tests', 'native', 'generated', 'memory-phone.play'), memoryPhone());
+writeFileSync(join(root, 'tests', 'native', 'generated', 'shelf-phone.play'), shelfPhone());
+const plays = readdirSync(join(root, 'tests', 'native')).filter((n) => n.endsWith('.play')).sort()
+  .concat('generated/daily.play', 'generated/wild-phone.play', 'generated/memory-phone.play', 'generated/shelf-phone.play');
 for (const f of plays) {
   try {
-    execFileSync(exe, ['.', '--render-check', '--no-motion-blur', '--guest', '--script', `tests/native/${f}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync(exe, ['.', '--render-check', '--no-motion-blur', '--guest', '--watchdog-seconds', '20', '--script', `tests/native/${f}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     console.log(`ok - ${f}`);
   } catch (e) { fail(f, e); }
 }
