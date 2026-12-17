@@ -5,7 +5,7 @@
 **Genre:** Pair-removal puzzle
 **Players:** 1 player; asynchronous score comparison
 **Targets:** the StarHermit client (native) and browsers (the engine's web runtime), desktop and phones, landscape and portrait
-**Technology.** Quiet Mahjong runs on StarHermit 1.62.0, host API minor 62. The TypeScript client in `native/` uses `starhermit:scene` for the 3D garden and `starhermit:ui` for its screens. The rules and content are ES modules in `js/`.
+**Technology.** Quiet Mahjong runs on StarHermit 1.71.0, host API minor 70. The TypeScript client in `native/` uses `starhermit:scene` for the 3D garden and `starhermit:ui` for its screens. The rules and content are ES modules in `js/`.
 
 ## 1. Product vision
 
@@ -126,7 +126,7 @@ Time runs on the runtime's fixed steps at 60 Hz: an active round's clock sends t
 
 ## 6. StarHermit integration
 
-- **Package.** `starhermit.txt` pins `engine.version=1.62.0` and `engine.minor=62` and points to `native/main.ts`. It also defines the capabilities, controls, and runtime limits. `npm run package` writes the web loader `index.html` and `starhermit-files.json`. The `.starhermitignore` rules exclude development files.
+- **Package.** `starhermit.txt` pins `engine.version=1.71.0` and `engine.minor=70` and points to `native/main.ts`. It also defines the capabilities, controls, and runtime limits. `npm run package` writes the web loader `index.html` and `starhermit-files.json`. The `.starhermitignore` rules exclude development files.
 - **Saves:** progress is the game's save (`saves`, device and account); two devices' copies merge (better stage and daily results, larger counters, earliest achievement times, the union of friends). The browser build's cloud save (`game:<slug>`) is read once as a foreign save: its progress merges in, its game options are adopted, and it is replaced.
 - **Settings:** the game's options (captions, theme, palette, left-handed, tutorial flag) are engine settings kept with the account; the browser build's settings KV values are adopted once and all its keys removed.
 - **Device store:** the interrupted round and the local leaderboard keep the browser build's localStorage keys (`qm:save:v1`, `qm:board:v1`); browser guests' old localStorage progress does not migrate (the engine's storage is separate).
@@ -177,7 +177,7 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.62.0
+## Engine 1.71.0
 
 Browser play uses WebGPU or the WebGL 2 fallback. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
