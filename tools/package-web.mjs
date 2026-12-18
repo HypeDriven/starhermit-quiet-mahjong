@@ -10,6 +10,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const fallback = join(homedir(), 'sh/runtime/1.71.0/starhermit-tools-1.71.0-linux-x86_64/starhermit-tools');
+const fallback = join(homedir(), 'sh/runtime/1.72.0/starhermit-tools-1.72.0-linux-x86_64/starhermit-tools');
 const exe = process.env.STARHERMIT || (existsSync(fallback) ? fallback : 'starhermit');
 execFileSync(exe, ['package', '--web', '.'], { cwd: root, stdio: 'inherit' });
